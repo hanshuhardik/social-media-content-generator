@@ -127,6 +127,7 @@ var { r: __turbopack_require__, f: __turbopack_module_context__, i: __turbopack_
 //   }
 // }
 //----re
+// 
 __turbopack_esm__({
     "POST": (()=>POST),
     "config": (()=>config)
@@ -134,32 +135,62 @@ __turbopack_esm__({
 var __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f40$google$2f$generative$2d$ai$2f$dist$2f$index$2e$mjs__$5b$app$2d$route$5d$__$28$ecmascript$29$__ = __turbopack_import__("[project]/node_modules/@google/generative-ai/dist/index.mjs [app-route] (ecmascript)");
 ;
 const genAI = new __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f40$google$2f$generative$2d$ai$2f$dist$2f$index$2e$mjs__$5b$app$2d$route$5d$__$28$ecmascript$29$__["GoogleGenerativeAI"](process.env.GEMINI_API_KEY);
+// console.log("Gemini Key exists:", process.env.GEMINI_API_KEY ? "✅ Yes" : "❌ No");
+if ("TURBOPACK compile-time truthy", 1) {
+    console.log("Gemini Key loaded");
+}
 const config = {
     api: {
         bodyParser: {
-            sizeLimit: '15mb'
+            sizeLimit: "15mb"
         }
     }
 };
 async function POST(req) {
     try {
+        if (!process.env.GEMINI_API_KEY) {
+            return new Response(JSON.stringify({
+                error: "AI service not configured"
+            }), {
+                status: 500
+            });
+        }
         const body = await req.json();
-        const { platform, tone, wordLimit, includeHashtags, includeEmoji, description, imageBase64 } = body;
+        let { platform, tone, wordLimit, includeHashtags, includeEmoji, description, imageBase64 } = body;
         const model = genAI.getGenerativeModel({
             model: "gemini-2.0-flash"
         });
+        // ✅ Guarantee that Gemini always has context to work with
+        if (!description || description.trim().length < 5) {
+            switch(platform){
+                case "instagram":
+                    description = "a recent trip with friends filled with fun and adventure";
+                    break;
+                case "facebook":
+                    description = "a joyful travel experience with great memories";
+                    break;
+                case "linkedin":
+                    description = "a professional achievement or skill I recently gained";
+                    break;
+                case "twitter":
+                    description = "a quick update about my latest experience";
+                    break;
+                default:
+                    description = "a general moment worth sharing online";
+            }
+        }
         let prompt = "";
         // --- Platform-Specific Prompts ---
         if (platform === "blog") {
             prompt = `
-      Write a detailed blog post on: "${description || 'a topic inferred from the image'}".
+      Write a detailed blog post on: "${description}".
       Requirements:
       - Tone: ${tone}
       - Word count: around ${wordLimit} words (between 1000–2500)
       - Include relevant headings and subheadings
       - Make it well-structured and SEO-friendly
-      - ${includeHashtags ? 'Add 3–5 relevant hashtags at the end (with #)' : 'No hashtags'}
-      - ${includeEmoji ? 'Use emojis sparingly where relevant' : 'Avoid emojis'}
+      - ${includeHashtags ? "Add 3–5 relevant hashtags at the end (with #)" : "No hashtags"}
+      - ${includeEmoji ? "Use emojis sparingly where relevant" : "Avoid emojis"}
       Only return the blog content.
       `;
         } else if ([
@@ -170,18 +201,20 @@ async function POST(req) {
         ].includes(platform)) {
             prompt = `
       You are an expert social media content creator.
-      Create a caption for ${platform}, analyzing the provided ${imageBase64 ? "image" : "description"}${imageBase64 && description ? " and description together" : ""}.
+      Create a ${platform} caption for this post.
+      Description: "${description}".
+      ${imageBase64 ? "An image is also provided for reference." : ""}
       Guidelines:
       - Tone: ${tone}
       - Word limit: ${wordLimit}
-      - ${includeHashtags ? "Include relevant hashtags at the end (each should begin with #)" : "Do not include hashtags"}
+      - ${includeHashtags ? "Include relevant hashtags at the end (each starting with #)" : "Do not include hashtags"}
       - ${includeEmoji ? "Use emojis naturally" : "Avoid emojis"}
-      Focus on creating an engaging and context-aware caption.
-      Return only the caption text.
+      Focus on making it engaging and context-aware.
+      Return only the caption text — no explanations.
       `;
         } else {
             prompt = `
-      Write a ${platform} post about: ${description}.
+      Write a ${platform} post about: "${description}".
       - Tone: ${tone}
       - Word limit: ${wordLimit}
       - ${includeEmoji ? "Include emojis" : "No emojis"}
@@ -189,7 +222,6 @@ async function POST(req) {
       Only output the final text.
       `;
         }
-        // console.log(includeHashtags); 
         // --- Input parts (text + optional image) ---
         const inputParts = [
             {
@@ -204,6 +236,7 @@ async function POST(req) {
                 }
             });
         }
+        // --- Call Gemini ---
         const result = await model.generateContent({
             contents: [
                 {
@@ -213,29 +246,15 @@ async function POST(req) {
             ]
         });
         let response = result.response.text().trim();
-        // ✅ Force hashtags to start with "#" if includeHashtags is true
+        // ✅ Fix hashtag formatting
         if (includeHashtags) {
-            // Split lines and remove empty ones
-            const lines = response.split("\n").map((line)=>line.trim()).filter(Boolean);
-            let lastLine = lines[lines.length - 1];
-            // Loosen the condition — allow emojis, punctuation, etc.
-            if (lastLine && lastLine.split(/\s+/).length <= 12) {
-                // Convert words that aren't already hashtags
-                console.log("lastline=", lastLine);
-                const hashtags = lastLine.split(/\s+/).filter(Boolean).map((word)=>{
-                    // Strip punctuation like commas or periods
-                    const cleanWord = word.replace(/[^\w#]/g, "");
-                    return cleanWord.startsWith("#") ? cleanWord : `#${cleanWord}`;
-                }).join(" ");
-                // console.log("hashtags:",hashtags);
-                // Only replace if the line doesn't already contain multiple "#"
+            const lines = response.split("\n").map((line)=>line.trim());
+            const lastLine = lines[lines.length - 1];
+            if (lastLine && /^[A-Za-z\s#]+$/.test(lastLine) && lastLine.split(" ").length <= 15) {
+                const hashtags = lastLine.split(/\s+/).filter(Boolean).map((word)=>word.startsWith("#") ? word : `#${word}`).join(" ");
                 lines[lines.length - 1] = hashtags;
-                // console.log(lines[lines.length-1]);
                 response = lines.join("\n");
-            // console.log(response);
             }
-        // console.log(response)
-        // return new Response(JSON.stringify({ content: response }), { status: 200 });
         }
         return new Response(JSON.stringify({
             content: response
